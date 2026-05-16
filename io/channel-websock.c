@@ -526,32 +526,11 @@ static int qio_channel_websock_handshake_read(QIOChannelWebsock *ioc,
     return 1;
 }
 
-typedef struct QIOChannelWebsockData {
-    QIOTask *task;
-} QIOChannelWebsockData;
-
-static void qio_channel_websock_data_free(gpointer user_data)
-{
-    QIOChannelWebsockData *data = user_data;
-    /*
-     * Usually 'task' will be NULL since the GSource
-     * callback will either complete the task or pass
-     * it on to a new GSource. We'll see a non-NULL
-     * task here only if the GSource was released before
-     * its callback triggers
-     */
-    if (data->task) {
-        qio_task_free(data->task);
-    }
-    g_free(data);
-}
-
 static gboolean qio_channel_websock_handshake_send(QIOChannel *ioc,
                                                    GIOCondition condition,
                                                    gpointer user_data)
 {
-    QIOChannelWebsockData *data = user_data;
-    QIOTask *task = data->task;
+    QIOTask *task = user_data;
     QIOChannelWebsock *wioc = QIO_CHANNEL_WEBSOCK(
         qio_task_get_source(task));
     Error *err = NULL;
@@ -593,8 +572,7 @@ static gboolean qio_channel_websock_handshake_io(QIOChannel *ioc,
                                                  GIOCondition condition,
                                                  gpointer user_data)
 {
-    QIOChannelWebsockData *data = user_data, *newdata = NULL;
-    QIOTask *task = data->task;
+    QIOTask *task = user_data;
     QIOChannelWebsock *wioc = QIO_CHANNEL_WEBSOCK(
         qio_task_get_source(task));
     Error *err = NULL;
@@ -622,14 +600,12 @@ static gboolean qio_channel_websock_handshake_io(QIOChannel *ioc,
     error_propagate(&wioc->io_err, err);
 
     trace_qio_channel_websock_handshake_reply(ioc);
-    newdata = g_new0(QIOChannelWebsockData, 1);
-    newdata->task = g_steal_pointer(&data->task);
     wioc->hs_io_tag = qio_channel_add_watch(
         wioc->master,
         G_IO_OUT,
         qio_channel_websock_handshake_send,
-        newdata,
-        qio_channel_websock_data_free);
+        task,
+        NULL);
     return FALSE;
 }
 
@@ -925,12 +901,12 @@ void qio_channel_websock_handshake(QIOChannelWebsock *ioc,
                                    gpointer opaque,
                                    GDestroyNotify destroy)
 {
-    QIOChannelWebsockData *data = g_new0(QIOChannelWebsockData, 1);
+    QIOTask *task;
 
-    data->task = qio_task_new(OBJECT(ioc),
-                              func,
-                              opaque,
-                              destroy);
+    task = qio_task_new(OBJECT(ioc),
+                        func,
+                        opaque,
+                        destroy);
 
     trace_qio_channel_websock_handshake_start(ioc);
     trace_qio_channel_websock_handshake_pending(ioc, G_IO_IN);
@@ -938,8 +914,8 @@ void qio_channel_websock_handshake(QIOChannelWebsock *ioc,
         ioc->master,
         G_IO_IN,
         qio_channel_websock_handshake_io,
-        data,
-        qio_channel_websock_data_free);
+        task,
+        NULL);
 }
 
 
@@ -1215,8 +1191,7 @@ static int qio_channel_websock_set_blocking(QIOChannel *ioc,
 {
     QIOChannelWebsock *wioc = QIO_CHANNEL_WEBSOCK(ioc);
 
-    qio_channel_set_blocking(wioc->master, enabled, errp);
-    return 0;
+    return qio_channel_set_blocking(wioc->master, enabled, errp) ? 0 : -1;
 }
 
 static void qio_channel_websock_set_delay(QIOChannel *ioc,

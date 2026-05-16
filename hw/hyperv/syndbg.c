@@ -193,7 +193,7 @@ static uint16_t handle_recv_msg(HvSynDbg *syndbg, uint64_t outgpa,
     uint16_t ret;
     g_assert(MSG_BUFSZ >= qemu_target_page_size());
     QEMU_UNINITIALIZED uint8_t data_buf[MSG_BUFSZ];
-    hwaddr out_len, out_requested_len;
+    hwaddr out_len;
     void *out_data;
     ssize_t recv_byte_count;
 
@@ -222,28 +222,29 @@ static uint16_t handle_recv_msg(HvSynDbg *syndbg, uint64_t outgpa,
     if (is_raw) {
         out_len += UDP_PKT_HEADER_SIZE;
     }
-    out_requested_len = out_len;
     out_data = cpu_physical_memory_map(outgpa, &out_len, 1);
-    ret = HV_STATUS_INSUFFICIENT_MEMORY;
-    if (!out_data || out_len < out_requested_len) {
-        goto cleanup_out_data;
+    if (!out_data) {
+        return HV_STATUS_INSUFFICIENT_MEMORY;
     }
 
     if (is_raw &&
-        !create_udp_pkt(syndbg, out_data, out_len,
+        !create_udp_pkt(syndbg, out_data,
+                        recv_byte_count + UDP_PKT_HEADER_SIZE,
                         data_buf, recv_byte_count)) {
+        ret = HV_STATUS_INSUFFICIENT_MEMORY;
         goto cleanup_out_data;
     } else if (!is_raw) {
-        memcpy(out_data, data_buf, out_len);
+        memcpy(out_data, data_buf, recv_byte_count);
     }
 
-    *retrieved_count = out_len;
+    *retrieved_count = recv_byte_count;
+    if (is_raw) {
+        *retrieved_count += UDP_PKT_HEADER_SIZE;
+    }
     ret = HV_STATUS_SUCCESS;
 
 cleanup_out_data:
-    if (out_data) {
-        cpu_physical_memory_unmap(out_data, out_len, 1, out_len);
-    }
+    cpu_physical_memory_unmap(out_data, out_len, 1, out_len);
     return ret;
 }
 
@@ -337,7 +338,9 @@ static void hv_syndbg_realize(DeviceState *dev, Error **errp)
         return;
     }
 
-    qemu_socket_set_nonblock(syndbg->socket);
+    if (!qemu_set_blocking(syndbg->socket, false, errp)) {
+        return;
+    }
 
     syndbg->servaddr.sin_port = htons(syndbg->host_port);
     syndbg->servaddr.sin_family = AF_INET;
