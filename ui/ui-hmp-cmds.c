@@ -418,7 +418,7 @@ err_out:
 void sendkey_completion(ReadLineState *rs, int nb_args, const char *str)
 {
     int i;
-    const char *sep;
+    char *sep;
     size_t len;
 
     if (nb_args != 2) {

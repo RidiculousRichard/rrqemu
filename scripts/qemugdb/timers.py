@@ -37,9 +37,10 @@ class TimersCommand(gdb.Command):
 
     def process_timerlist(self, tlist, ttype):
         gdb.write("Processing %s timers\n" % (ttype))
-        gdb.write("  clock %s is enabled:%s\n" % (
+        gdb.write("  clock %s is enabled:%s, last:%s\n" % (
             tlist['clock']['type'],
-            tlist['clock']['enabled']))
+            tlist['clock']['enabled'],
+            tlist['clock']['last']))
         if int(tlist['active_timers']) > 0:
             self.dump_timers(tlist['active_timers'])
 

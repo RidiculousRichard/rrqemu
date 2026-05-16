@@ -21,10 +21,11 @@
 #include "qemu/osdep.h"
 #include "cpu.h"
 #include "internals.h"
-#include "exec/exec-all.h"
 #include "exec/cputlb.h"
-#include "exec/cpu_ldst.h"
+#include "accel/tcg/cpu-ldst.h"
+#include "accel/tcg/probe.h"
 #include "exec/helper-proto.h"
+#include "exec/tlb-flags.h"
 #include "trace.h"
 
 /* Exceptions processing helpers */
@@ -70,7 +71,7 @@ target_ulong helper_csrr(CPURISCVState *env, int csr)
 void helper_csrw(CPURISCVState *env, int csr, target_ulong src)
 {
     target_ulong mask = env->xl == MXL_RV32 ? UINT32_MAX : (target_ulong)-1;
-    RISCVException ret = riscv_csrrw(env, csr, NULL, src, mask);
+    RISCVException ret = riscv_csrrw(env, csr, NULL, src, mask, GETPC());
 
     if (ret != RISCV_EXCP_NONE) {
         riscv_raise_exception(env, ret, GETPC());
@@ -81,7 +82,7 @@ target_ulong helper_csrrw(CPURISCVState *env, int csr,
                           target_ulong src, target_ulong write_mask)
 {
     target_ulong val = 0;
-    RISCVException ret = riscv_csrrw(env, csr, &val, src, write_mask);
+    RISCVException ret = riscv_csrrw(env, csr, &val, src, write_mask, GETPC());
 
     if (ret != RISCV_EXCP_NONE) {
         riscv_raise_exception(env, ret, GETPC());
@@ -107,7 +108,7 @@ void helper_csrw_i128(CPURISCVState *env, int csr,
 {
     RISCVException ret = riscv_csrrw_i128(env, csr, NULL,
                                           int128_make128(srcl, srch),
-                                          UINT128_MAX);
+                                          UINT128_MAX, GETPC());
 
     if (ret != RISCV_EXCP_NONE) {
         riscv_raise_exception(env, ret, GETPC());
@@ -115,13 +116,14 @@ void helper_csrw_i128(CPURISCVState *env, int csr,
 }
 
 target_ulong helper_csrrw_i128(CPURISCVState *env, int csr,
-                       target_ulong srcl, target_ulong srch,
-                       target_ulong maskl, target_ulong maskh)
+                               target_ulong srcl, target_ulong srch,
+                               target_ulong maskl, target_ulong maskh)
 {
     Int128 rv = int128_zero();
     RISCVException ret = riscv_csrrw_i128(env, csr, &rv,
                                           int128_make128(srcl, srch),
-                                          int128_make128(maskl, maskh));
+                                          int128_make128(maskl, maskh),
+                                          GETPC());
 
     if (ret != RISCV_EXCP_NONE) {
         riscv_raise_exception(env, ret, GETPC());
@@ -278,7 +280,7 @@ target_ulong helper_sret(CPURISCVState *env)
         riscv_raise_exception(env, RISCV_EXCP_ILLEGAL_INST, GETPC());
     }
 
-    target_ulong retpc = env->sepc;
+    target_ulong retpc = env->sepc & get_xepc_mask(env);
     if (!riscv_cpu_allow_16bit_insn(&env_archcpu(env)->cfg,
                                     env->priv_ver,
                                     env->misa_ext) && (retpc & 0x3)) {
@@ -390,7 +392,7 @@ static target_ulong ssdbltrp_mxret(CPURISCVState *env, target_ulong mstatus,
 
 target_ulong helper_mret(CPURISCVState *env)
 {
-    target_ulong retpc = env->mepc;
+    target_ulong retpc = env->mepc & get_xepc_mask(env);
     uint64_t mstatus = env->mstatus;
     target_ulong prev_priv = get_field(mstatus, MSTATUS_MPP);
     uintptr_t ra = GETPC();
@@ -713,55 +715,6 @@ target_ulong helper_hyp_hlvx_wu(CPURISCVState *env, target_ulong addr)
     MemOpIdx oi = make_memop_idx(MO_TEUL, mmu_idx);
 
     return cpu_ldl_code_mmu(env, addr, oi, ra);
-}
-
-void helper_ssamoswap_disabled(CPURISCVState *env)
-{
-    int exception = RISCV_EXCP_ILLEGAL_INST;
-
-    /*
-     * Here we follow the RISC-V CFI spec [1] to implement the exception type
-     * of ssamoswap* instruction.
-     *
-     * [1] RISC-V CFI spec v1.0, ch2.7 Atomic Swap from a Shadow Stack Location
-     *
-     * Note: We have already checked some conditions in trans_* functions:
-     *   1. The effective priv mode is not M-mode.
-     *   2. The xSSE specific to the effictive priv mode is disabled.
-     */
-    if (!get_field(env->menvcfg, MENVCFG_SSE)) {
-        /*
-         * Disabled M-mode SSE always trigger illegal instruction when
-         * current priv mode is not M-mode.
-         */
-        exception = RISCV_EXCP_ILLEGAL_INST;
-        goto done;
-    }
-
-    if (!riscv_has_ext(env, RVS)) {
-        /* S-mode is not implemented */
-        exception = RISCV_EXCP_ILLEGAL_INST;
-        goto done;
-    } else if (env->virt_enabled) {
-        /*
-         * VU/VS-mode with disabled xSSE will trigger the virtual instruction
-         * exception.
-         */
-        exception = RISCV_EXCP_VIRT_INSTRUCTION_FAULT;
-        goto done;
-    } else {
-        /*
-         * U-mode with disabled S-mode SSE will trigger the illegal instruction
-         * exception.
-         *
-         * Note: S-mode is already handled in the disabled M-mode SSE case.
-         */
-        exception = RISCV_EXCP_ILLEGAL_INST;
-        goto done;
-    }
-
-done:
-    riscv_raise_exception(env, exception, GETPC());
 }
 
 #endif /* !CONFIG_USER_ONLY */

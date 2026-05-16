@@ -60,7 +60,8 @@ class Aarch64VirtMachine(QemuSystemTest):
 
 
     ASSET_KERNEL = Asset(
-        'https://share.linaro.org/downloadFile?id=3zGlbmXh8pXFewt',
+        ('https://fileserver.linaro.org/s/'
+         'z6B2ARM7DQT3HWN/download'),
         '12a54d4805cda6ab647cb7c7bbdb16fafb3df400e0d6f16445c1a0436100ef8d')
 
     def common_aarch64_virt(self, machine):
@@ -78,7 +79,7 @@ class Aarch64VirtMachine(QemuSystemTest):
         self.vm.set_console()
         kernel_command_line = (self.KERNEL_COMMON_COMMAND_LINE +
                                'console=ttyAMA0')
-        self.vm.add_args('-cpu', 'max',
+        self.vm.add_args('-cpu', 'max,pauth-impdef=on',
                          '-machine', machine,
                          '-accel', 'tcg',
                          '-kernel', kernel_path,

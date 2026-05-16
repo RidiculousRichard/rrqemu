@@ -21,6 +21,7 @@
 #include "trace.h"
 #include "exec/log.h"
 #include "exec/page-protection.h"
+#include "exec/mmap-lock.h"
 #include "exec/tb-flush.h"
 #include "exec/translation-block.h"
 #include "qemu.h"
@@ -417,15 +418,12 @@ abi_ulong mmap_next_start;
 static abi_ulong mmap_find_vma_reserved(abi_ulong start, abi_ulong size,
                                         abi_ulong align)
 {
-    target_ulong ret = -1;
+    target_ulong ret;
 
-    if (start <= reserved_va) {
-        ret = page_find_range_empty(start, reserved_va, size, align);
-    }
+    ret = page_find_range_empty(start, reserved_va, size, align);
     if (ret == -1 && start > mmap_min_addr) {
         /* Restart at the beginning of the address space. */
-        ret = page_find_range_empty(mmap_min_addr, MIN(start - 1, reserved_va),
-                                    size, align);
+        ret = page_find_range_empty(mmap_min_addr, start - 1, size, align);
     }
 
     return ret;
@@ -647,7 +645,7 @@ static abi_long mmap_h_eq_g(abi_ulong start, abi_ulong len,
  *
  * However, this case is rather common with executable images,
  * so the workaround is important for even trivial tests, whereas
- * the mmap of of a file being extended is less common.
+ * the mmap of a file being extended is less common.
  */
 static abi_long mmap_h_lt_g(abi_ulong start, abi_ulong len, int host_prot,
                             int mmap_flags, int page_flags, int fd,
@@ -1030,9 +1028,9 @@ static int mmap_reserve_or_unmap(abi_ulong start, abi_ulong len)
     void *host_start;
     int prot;
 
-    last = ROUND_UP(start + len, TARGET_PAGE_SIZE) - 1;
+    last = start + len - 1;
     real_start = start & -host_page_size;
-    real_last = ROUND_UP(last + 1, host_page_size) - 1;
+    real_last = ROUND_UP(last, host_page_size) - 1;
 
     /*
      * If guest pages remain on the first or last host pages,
@@ -1111,15 +1109,12 @@ abi_long target_mremap(abi_ulong old_addr, abi_ulong old_size,
     int prot;
     void *host_addr;
 
-    if (((flags & MREMAP_FIXED) &&
+    if (!guest_range_valid_untagged(old_addr, old_size) ||
+        ((flags & MREMAP_FIXED) &&
          !guest_range_valid_untagged(new_addr, new_size)) ||
         ((flags & MREMAP_MAYMOVE) == 0 &&
          !guest_range_valid_untagged(old_addr, new_size))) {
-        errno = EINVAL;
-        return -1;
-    }
-    if (!guest_range_valid_untagged(old_addr, old_size)) {
-        errno = EFAULT;
+        errno = ENOMEM;
         return -1;
     }
 
@@ -1175,8 +1170,7 @@ abi_long target_mremap(abi_ulong old_addr, abi_ulong old_size,
                     errno = ENOMEM;
                     host_addr = MAP_FAILED;
                 } else if (reserved_va && old_size > new_size) {
-                    /* Re-reserve pages we just shrunk out of the mapping */
-                    mmap_reserve_or_unmap(old_addr + new_size,
+                    mmap_reserve_or_unmap(old_addr + old_size,
                                           old_size - new_size);
                 }
             }

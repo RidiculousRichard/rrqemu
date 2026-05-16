@@ -105,15 +105,20 @@ static int pr_manager_helper_initialize(PRManagerHelper *pr_mgr,
         .u.q_unix.path = path
     };
     QIOChannelSocket *sioc = qio_channel_socket_new();
+    Error *local_err = NULL;
+
     uint32_t flags;
     int r;
 
     assert(!pr_mgr->ioc);
     qio_channel_set_name(QIO_CHANNEL(sioc), "pr-manager-helper");
-    r = qio_channel_socket_connect_sync(sioc, &saddr, errp);
+    qio_channel_socket_connect_sync(sioc,
+                                    &saddr,
+                                    &local_err);
     g_free(path);
-    if (r < 0) {
+    if (local_err) {
         object_unref(OBJECT(sioc));
+        error_propagate(errp, local_err);
         return -ENOTCONN;
     }
 
@@ -295,7 +300,7 @@ static void pr_manager_helper_instance_init(Object *obj)
 }
 
 static void pr_manager_helper_class_init(ObjectClass *klass,
-                                         void *class_data G_GNUC_UNUSED)
+                                         const void *class_data G_GNUC_UNUSED)
 {
     PRManagerClass *prmgr_klass = PR_MANAGER_CLASS(klass);
     UserCreatableClass *uc_klass = USER_CREATABLE_CLASS(klass);

@@ -184,10 +184,6 @@ class Matcher:
             )
         )
 
-    def __str__(self) -> str:
-        """String representation delegated to the backend."""
-        return str(self._m)
-
     def __repr__(self) -> str:
         """Stable debug representation delegated to the backend."""
         return repr(self._m)
@@ -675,7 +671,7 @@ def pip_install(
     if not online:
         full_args += ["--no-index"]
     if wheels_dir:
-        full_args += ["--find-links", str(wheels_dir)]
+        full_args += ["--find-links", f"file://{str(wheels_dir)}"]
     full_args += list(args)
     subprocess.run(
         full_args,

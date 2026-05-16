@@ -577,11 +577,10 @@ static const char *get_command_name(const char *cmdline,
  * Read key of 'type' into 'key' and return the current
  * 'type' pointer.
  */
-static const char *key_get_info(const char *type, char **key)
+static char *key_get_info(const char *type, char **key)
 {
     size_t len;
-    const char *p;
-    char *str;
+    char *p, *str;
 
     if (*type == ',') {
         type++;
